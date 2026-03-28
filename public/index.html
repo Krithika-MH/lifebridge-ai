@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeBridge AI - Emergency Triage</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config={theme:{extend:{colors:{navy:'#0A0E1A',emer:'#FF3B30',safe:'#30D158',warn:'#FF9500',crit:'#FF2D55',card:'#111827',cardb:'#1F2937'}}}}
+    </script>
+    <style>
+        body { background-color: #0A0E1A; color: white; min-height: 100vh; overflow-x: hidden; scroll-behavior: smooth; }
+        .slide-up { animation: slideUp 0.5s ease-out forwards; }
+        @keyframes slideUp { from{opacity:0;transform:translateY(40px)} to{opacity:1;transform:translateY(0)} }
+        .crit-border-flash { animation: viewportCritFlash 1.5s infinite alternate; }
+        @keyframes viewportCritFlash { from{box-shadow:inset 0 0 0 0 rgba(255,45,85,0)} to{box-shadow:inset 0 0 40px 15px rgba(255,45,85,0.7)} }
+        .recording-pulse { animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(255,59,48,0.7)} 70%{box-shadow:0 0 0 15px rgba(255,59,48,0)} 100%{box-shadow:0 0 0 0 rgba(255,59,48,0)} }
+        .wave-bar { width:4px; background:#FF3B30; border-radius:2px; height:10px; transition: height 0.1s ease-out; }
+        .loader { border:4px solid rgba(255,255,255,0.1); border-top:4px solid #fff; border-radius:50%; width:24px; height:24px; animation:spin 1s linear infinite; }
+        @keyframes spin { 0%{transform:rotate(0deg)} 100%{transform:rotate(360deg)} }
+        #history-panel { transform: translateX(100%); transition: transform 0.3s cubic-bezier(0.1, 0.7, 0.1, 1); touch-action: pan-y; }
+        #history-panel.open { transform: translateX(0); }
+        .tab-btn.active { background: #1F2937; border-color: #374151; color: white; }
+        .checkmark-anim { animation: checkmark 0.3s cubic-bezier(0.65, 0, 0.45, 1) forwards; }
+        @keyframes checkmark { 0% { stroke-dashoffset: 48; } 100% { stroke-dashoffset: 0; } }
+        /* SVG Arc for Confidence */
+        .conf-circle { stroke-dasharray: 283; stroke-dashoffset: 283; transition: stroke-dashoffset 1.5s ease-out; transform: rotate(-90deg); transform-origin: 50% 50%; }
+        .shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
+        @keyframes shake { 10%,90%{transform:translate3d(-1px,0,0)} 20%,80%{transform:translate3d(2px,0,0)} 30%,50%,70%{transform:translate3d(-4px,0,0)} 40%,60%{transform:translate3d(4px,0,0)} }
+        @media print { body * { visibility:hidden; } #print-area, #print-area * { visibility:visible; } #print-area { position:absolute; left:0; top:0; width:100%; color:black; background:white; } .bg-card, .border-cardb { background:white !important; border-color:#ccc !important; color:black !important; } }
+    </style>
+</head>
+<body id="app-body" class="font-sans antialiased text-white transition-all duration-500 box-border">
+
+    <header class="sticky top-0 z-40 backdrop-blur-md bg-navy/80 border-b border-cardb flex items-center justify-between px-4 sm:px-6 py-4">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-emer rounded-xl flex items-center justify-center font-bold text-xl shadow-lg shadow-emer/40">+</div>
+            <h1 class="text-xl sm:text-2xl font-bold tracking-tight">LifeBridge <span class="text-emer">AI</span></h1>
+        </div>
+        <button id="hist-btn" class="p-2 bg-card rounded-full border border-cardb w-10 h-10 flex items-center justify-center hover:bg-cardb">⏳</button>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 py-6 flex flex-col gap-6">
+
+        <!-- Mobile Tabs (Hidden on Desktop) -->
+        <div class="lg:hidden flex border-b border-cardb pb-1 gap-2">
+            <button class="tab-btn active flex-1 py-3 text-sm font-bold text-gray-400 border-b-2 border-transparent transition" data-mode="audio">🎙️ Voice</button>
+            <button class="tab-btn flex-1 py-3 text-sm font-bold text-gray-400 border-b-2 border-transparent transition" data-mode="photo">📷 Photo</button>
+            <button class="tab-btn flex-1 py-3 text-sm font-bold text-gray-400 border-b-2 border-transparent transition" data-mode="text">💬 Text</button>
+        </div>
+
+        <section class="lg:grid lg:grid-cols-3 gap-6 flex flex-col relative">
+            
+            <div id="q-tracker" class="hidden absolute -top-8 left-1 text-xs font-semibold text-safe bg-safe/20 px-3 py-1 rounded-full border border-safe/30 transition-all opacity-0"></div>
+
+            <div id="card-audio" class="input-card block bg-card border border-cardb rounded-2xl p-6 relative lg:block">
+                <h2 class="text-lg font-bold mb-4 flex items-center gap-2">🎙️ Voice / Audio</h2>
+                <div class="flex flex-col items-center justify-center min-h-[160px]">
+                    <button id="mic-btn" class="w-24 h-24 rounded-full bg-emer/20 border-2 border-emer flex items-center justify-center text-emer mb-4" aria-label="Hold to record audio"><svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"></path></svg></button>
+                    <div id="waveform" class="hidden flex gap-[2px] h-[30px] items-end justify-center w-full mb-4 px-10"></div>
+                    <p id="mic-status" class="text-sm text-gray-400">Hold to Record</p>
+                    <input type="file" id="up-audio" class="hidden" accept="audio/*">
+                    <button onclick="document.getElementById('up-audio').click()" class="mt-4 text-xs font-semibold px-4 py-2 bg-cardb rounded-lg h-10 w-full sm:w-auto">Upload Audio</button>
+                </div>
+            </div>
+
+            <div id="card-photo" class="input-card hidden bg-card border border-cardb rounded-2xl p-6 relative lg:block">
+                <h2 class="text-lg font-bold mb-4 flex items-center gap-2">📷 Photo / Image</h2>
+                <div id="drop-zone" class="border-2 border-dashed border-gray-600 rounded-xl flex items-center justify-center p-4 hover:border-blue-400 cursor-pointer min-h-[160px] relative overflow-hidden">
+                    <input type="file" id="up-img" accept="image/*" class="absolute inset-0 w-full h-full opacity-0 z-10 cursor-pointer">
+                    <div id="img-ph" class="text-center"><p class="text-sm font-semibold text-gray-300">Tap or Drag Photo</p></div>
+                    <div id="img-cont" class="hidden absolute inset-0 z-0 bg-black/60 flex items-center justify-center">
+                        <img id="img-view" class="w-full h-full object-cover select-none">
+                        <div class="absolute inset-0 bg-gradient-to-t from-black/80 to-transparent"></div>
+                        <div class="absolute bottom-2 text-center w-full pb-1"><span class="bg-blue-600 font-bold text-xs uppercase px-2 py-1 rounded text-white shadow-lg tracking-wide border border-blue-400">🔍 AI Vision Enabled</span></div>
+                        <button id="clr-img" class="absolute top-2 right-2 text-white bg-black/50 p-2 rounded-full cursor-pointer z-20">X</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="card-text" class="input-card hidden bg-card border border-cardb rounded-2xl p-6 relative lg:block">
+                <h2 class="text-lg font-bold mb-4 flex items-center gap-2">💬 Description</h2>
+                <div class="relative min-h-[160px]">
+                    <textarea id="in-text" class="w-full h-full min-h-[160px] bg-navy/50 border border-gray-600 rounded-xl p-4 text-sm resize-none focus:border-warn focus:ring-1 focus:ring-warn transition" placeholder="e.g. grandpa fell holding chest..."></textarea>
+                    <button id="dict-btn" class="absolute bottom-3 right-3 p-3 bg-cardb rounded-full"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"></path></svg></button>
+                </div>
+            </div>
+        </section>
+
+        <button id="btn-ana" class="w-full py-5 sm:py-6 rounded-2xl bg-gradient-to-r from-emer to-crit text-white font-black text-xl lg:text-2xl shadow-[0_0_20px_rgba(255,59,48,0.4)] transition-all flex items-center justify-center min-h-[72px]" aria-label="Analyze">
+            <span id="ana-load" class="hidden font-mono tracking-tight flex items-center gap-3"><span class="loader"></span> <span id="ana-step">Sending to Gemini AI...</span></span>
+            <span id="ana-text">🚨 ANALYZE EMERGENCY</span>
+        </button>
+
+        <section id="results" class="hidden slide-up flex-col gap-6 w-full" aria-live="polite">
+            <div id="print-area" class="flex flex-col gap-6 w-full">
+                
+                <div id="risk-ban" class="w-full flex items-center justify-between p-6 sm:p-8 rounded-2xl font-black shadow-lg">
+                    <div class="flex items-center gap-4"><h2 id="risk-txt" class="text-3xl sm:text-4xl tracking-widest uppercase"></h2></div>
+                </div>
+                <!-- Optional Map -->
+                <div id="map-cont" class="w-full h-[250px] rounded-2xl overflow-hidden hidden border-2 border-warn/40 shadow-xl"></div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    
+                    <div class="lg:col-span-2 bg-card border-2 border-safe/30 rounded-2xl p-6 shadow-xl relative overflow-hidden">
+                        <div class="absolute top-0 right-0 w-32 h-32 bg-safe/10 rounded-full blur-3xl -mr-10 -mt-10"></div>
+                        <h3 class="text-safe font-bold text-lg mb-4 uppercase flex items-center gap-2">✅ Immediate Steps</h3>
+                        <div id="r-steps" class="flex flex-col gap-4 font-semibold text-lg text-gray-200"></div>
+                    </div>
+
+                    <div class="bg-card border border-cardb rounded-2xl relative flex flex-col items-center justify-center py-8">
+                        <h3 class="absolute top-4 left-4 text-xs font-bold text-gray-400 uppercase tracking-widest">AI Confidence</h3>
+                        <div class="relative w-32 h-32 mt-4">
+                            <svg class="w-full h-full" viewBox="0 0 100 100">
+                                <circle cx="50" cy="50" r="45" fill="none" class="stroke-gray-800" stroke-width="10" />
+                                <circle id="conf-arc" cx="50" cy="50" r="45" fill="none" class="stroke-safe conf-circle" stroke-width="10" stroke-linecap="round" />
+                            </svg>
+                            <div class="absolute inset-0 flex flex-col items-center justify-center"><span id="conf-pct" class="text-2xl font-black">--%</span><span id="conf-lbl" class="text-[10px] font-bold tracking-wide uppercase"></span></div>
+                        </div>
+                    </div>
+
+                    <!-- Meds (Auto expand if concern) -->
+                    <div id="r-meds" class="bg-card border border-cardb rounded-2xl p-6 lg:col-span-2">
+                        <h3 class="text-purple-400 font-bold mb-3 uppercase text-sm tracking-wide">💊 Identified Medications</h3>
+                        <div id="med-list" class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4"></div>
+                    </div>
+
+                    <div class="bg-card border-l-4 border-crit rounded-2xl p-6 h-full flex flex-col">
+                        <h3 class="text-crit font-bold mb-3 uppercase text-sm">❌ DO NOT DO</h3>
+                        <ul id="r-nodo" class="list-disc pl-5 text-gray-300 font-medium space-y-2"></ul>
+                    </div>
+
+                    <div class="lg:col-span-3 grid grid-cols-1 lg:grid-cols-2 gap-6 bg-[#1A2639] border border-blue-500/30 rounded-2xl p-6 lg:p-8 relative overflow-hidden">
+                        <button id="tts-btn" class="sm:absolute sm:top-8 sm:right-8 bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded-xl shadow-xl w-full sm:w-auto mb-6 sm:mb-0 transition-all flex items-center justify-center gap-2">🔊 <span id="tts-lbl">Play Calming Voice</span></button>
+                        <div class="max-w-xl">
+                            <h3 class="text-blue-400 font-bold uppercase text-xs mb-2">Patient Guidance Audio</h3>
+                            <p id="r-calm" class="text-xl lg:text-2xl italic text-blue-100 font-serif leading-relaxed"></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <button onclick="window.location.reload()" class="w-full py-4 bg-card border border-cardb rounded-xl text-gray-300 font-bold text-lg hover:bg-cardb transition text-center shadow-md">↺ Start New Incident</button>
+        </section>
+    </main>
+
+    <!-- History Swipe Panel -->
+    <aside id="history-panel" class="fixed inset-y-0 right-0 w-full sm:w-96 bg-navy/95 backdrop-blur-xl border-l border-cardb shadow-2xl z-50 flex flex-col p-6">
+        <div class="flex items-center justify-between mb-8 pb-4 border-b border-cardb">
+            <h2 class="text-xl font-bold">Incident History</h2>
+            <button id="cls-hist" class="w-10 h-10 bg-card rounded-full font-bold">X</button>
+        </div>
+        <div id="h-list" class="flex flex-col gap-4 flex-grow overflow-y-auto"></div>
+    </aside>
+
+    <script>
+        const DOM = {
+            tabs: document.querySelectorAll('.tab-btn'), cards: document.querySelectorAll('.input-card'),
+            mic: document.getElementById('mic-btn'), wave: document.getElementById('waveform'), recSt: document.getElementById('mic-status'), upA: document.getElementById('up-audio'),
+            dz: document.getElementById('drop-zone'), upI: document.getElementById('up-img'), iview: document.getElementById('img-view'), icont: document.getElementById('img-cont'),
+            tIn: document.getElementById('in-text'), dict: document.getElementById('dict-btn'), qt: document.getElementById('q-tracker'),
+            btn: document.getElementById('btn-ana'), aTxt: document.getElementById('ana-text'), aLoad: document.getElementById('ana-load'), aStp: document.getElementById('ana-step'),
+            res: document.getElementById('results'), rb: document.getElementById('risk-ban'), rt: document.getElementById('risk-txt'), rstp: document.getElementById('r-steps'),
+            rconfA: document.getElementById('conf-arc'), rconfP: document.getElementById('conf-pct'), rconfL: document.getElementById('conf-lbl'),
+            rmed: document.getElementById('med-list'), rnd: document.getElementById('r-nodo'), rclm: document.getElementById('r-calm'), ttsBtn: document.getElementById('tts-btn'),
+            hpnl: document.getElementById('history-panel'), cHist: document.getElementById('cls-hist'),
+            mapC: document.getElementById('map-cont')
+        };
+        const st = { audio:null, image:null, mapsKey:null };
+
+        // 1. Mobile & Swipe
+        DOM.tabs.forEach(t=>t.onclick=(e)=>{
+            if(window.innerWidth>=1024)return;
+            DOM.tabs.forEach(btn=>btn.classList.remove('active','text-white','border-emer'));
+            e.target.classList.add('active','text-white','border-emer');
+            DOM.cards.forEach(c=>c.classList.add('hidden')); 
+            document.getElementById(`card-${e.target.dataset.mode}`).classList.remove('hidden');
+        });
+        document.getElementById('hist-btn').onclick=()=>DOM.hpnl.classList.add('open');
+        DOM.cHist.onclick=()=>DOM.hpnl.classList.remove('open');
+        
+        let startX=0; document.addEventListener('touchstart', e=>startX=e.changedTouches[0].screenX);
+        document.addEventListener('touchend', e=>{ if(e.changedTouches[0].screenX > startX + 100) DOM.hpnl.classList.remove('open'); });
+
+        // Input Quality Meter
+        function syncQT() {
+            let trqs=[]; if(st.audio)trqs.push('🎙️'); if(st.image)trqs.push('📷'); if(DOM.tIn.value.trim().length>0)trqs.push('💬');
+            if(trqs.length>0) { DOM.qt.textContent=`AI loaded: ${trqs.join(' ')}`; DOM.qt.classList.remove('opacity-0'); DOM.qt.classList.add('opacity-100','slide-up'); }
+            else { DOM.qt.classList.remove('opacity-100'); DOM.qt.classList.add('opacity-0'); }
+        }
+
+        // 2. Waveform rAF
+        for(let i=0;i<20;i++) { const b=document.createElement('div'); b.className='wave-bar'; DOM.wave.appendChild(b); }
+        let waveReq, waveActive=false;
+        function drawWave() {
+            if(!waveActive)return;
+            Array.from(DOM.wave.children).forEach(c=>c.style.height=`${Math.max(4, Math.random()*25 + 5)}px`);
+            setTimeout(()=>waveReq=requestAnimationFrame(drawWave), 100);
+        }
+
+        // 3. Audio Record
+        let mRec, aChunks=[];
+        navigator.mediaDevices.getUserMedia({audio:true}).then(s=> {
+            mRec=new MediaRecorder(s, {mimeType:'audio/webm'});
+            mRec.ondataavailable=e=>aChunks.push(e.data);
+            mRec.onstop=()=> { st.audio=new File([new Blob(aChunks,{type:'audio/webm'})],"mic.webm",{type:'audio/webm'}); DOM.recSt.textContent="Voice ready"; syncQT(); }
+        }).catch(()=>{});
+
+        const recStart=()=>{if(!mRec)return; aChunks=[]; st.audio=null; mRec.start(); DOM.mic.classList.add('recording-pulse'); DOM.wave.classList.remove('hidden'); DOM.recSt.textContent="Recording..."; waveActive=true; drawWave(); syncQT();}
+        const recStop=()=>{if(!mRec||mRec.state==='inactive')return; mRec.stop(); DOM.mic.classList.remove('recording-pulse'); DOM.wave.classList.add('hidden'); waveActive=false; cancelAnimationFrame(waveReq);}
+        
+        DOM.mic.onmousedown=recStart; DOM.mic.onmouseup=DOM.mic.onmouseleave=recStop;
+        DOM.mic.ontouchstart=e=>{e.preventDefault(); recStart();}; DOM.mic.ontouchend=DOM.mic.ontouchcancel=e=>{e.preventDefault(); recStop();};
+        DOM.upA.onchange=e=>{if(e.target.files.length){st.audio=e.target.files[0]; DOM.recSt.textContent="Audio file added"; syncQT();}}
+
+        // 4. Image Capture + "Vision AI Enabled"
+        DOM.upI.onchange=imHndlr;
+        DOM.dz.ondragover=e=>{e.preventDefault(); DOM.dz.classList.add('border-blue-500');}
+        DOM.dz.ondragleave=e=>{DOM.dz.classList.remove('border-blue-500');}
+        DOM.dz.ondrop=e=>{e.preventDefault(); DOM.dz.classList.remove('border-blue-500'); DOM.upI.files=e.dataTransfer.files; imHndlr({target:DOM.upI});}
+
+        function imHndlr(e) {
+            const f=e.target.files[0]; if(!f)return; st.image=f;
+            const r=new FileReader(); r.onload=ev=>{ DOM.iview.src=ev.target.result; DOM.icont.classList.remove('hidden'); syncQT(); }; r.readAsDataURL(f);
+        }
+        document.getElementById('clr-img').onclick=e=>{ e.preventDefault(); e.stopPropagation(); DOM.upI.value=''; st.image=null; DOM.icont.classList.add('hidden'); DOM.iview.src=''; syncQT(); }
+
+        // 5. Dictation real char-by-char emulation
+        const SRec=window.SpeechRecognition||window.webkitSpeechRecognition;
+        if(SRec){
+            const rc=new SRec(); rc.continuous=true; rc.interimResults=true; let dAct=false;
+            DOM.dict.onclick=()=>{ if(!dAct){rc.start(); DOM.dict.classList.add('text-emer'); dAct=true;} else{rc.stop(); DOM.dict.classList.remove('text-emer'); dAct=false;}}
+            rc.onresult=e=>{ let t=''; for(let i=e.resultIndex;i<e.results.length;i++)t+=e.results[i][0].transcript; if(e.results[e.results.length-1].isFinal) DOM.tIn.value+=(DOM.tIn.value?" ":"")+t; syncQT();}
+            rc.onerror=()=>DOM.dict.classList.remove('text-emer');
+        } else DOM.dict.style.display='none';
+        DOM.tIn.oninput=syncQT;
+
+        // Config Init (Maps)
+        fetch('/api/config').then(r=>r.json()).then(d=>st.mapsKey=d.mapsKey).catch(()=>{});
+
+        // Soft tick sound generator
+        const audCtx=new(window.AudioContext||window.webkitAudioContext)();
+        function playTick() {
+            if(audCtx.state==='suspended') audCtx.resume();
+            const osc=audCtx.createOscillator(); const gain=audCtx.createGain();
+            osc.type='sine'; osc.frequency.setValueAtTime(800, audCtx.currentTime); osc.frequency.exponentialRampToValueAtTime(100, audCtx.currentTime+0.1);
+            gain.gain.setValueAtTime(0.5, audCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audCtx.currentTime+0.1);
+            osc.connect(gain); gain.connect(audCtx.destination); osc.start(); osc.stop(audCtx.currentTime+0.1);
+        }
+
+        // 6. Main Analyze Routine (Animation + Sequence)
+        const seq=["📡 Sending to Gemini AI...","🔍 Analyzing inputs...","💊 Cross-referencing medications...","📊 Calculating risk level...","✅ Preparing response..."];
+        
+        DOM.btn.onclick=async()=>{
+            const tVal=DOM.tIn.value.trim(); if(!tVal&&!st.audio&&!st.image) {DOM.btn.classList.add('shake'); setTimeout(()=>DOM.btn.classList.remove('shake'),500); return;}
+            
+            DOM.btn.disabled=true; DOM.aTxt.classList.add('hidden'); DOM.aLoad.classList.remove('hidden');
+            let seqIdx=0; DOM.aStp.textContent=seq[0]; const seqInt=setInterval(()=>{seqIdx=(seqIdx+1)%seq.length; DOM.aStp.textContent=seq[seqIdx];}, 1500);
+            document.body.classList.remove('crit-border-flash');
+            
+            const fd=new FormData(); if(tVal)fd.append('text',tVal); if(st.audio)fd.append('audio',st.audio); if(st.image)fd.append('image',st.image);
+
+            try {
+                const rs=await fetch('/api/analyze', {method:'POST', body:fd}); const dat=await rs.json(); if(!rs.ok)throw new Error(dat.error);
+                render(dat); histPush(dat);
+            } catch(e) { alert(e.message); } finally {
+                clearInterval(seqInt); DOM.btn.disabled=false; DOM.aTxt.classList.remove('hidden'); DOM.aLoad.classList.add('hidden');
+            }
+        }
+
+        // 7. Render Output
+        const rCols={'LOW':'bg-safe','MODERATE':'bg-warn','HIGH':'bg-orange-500','CRITICAL':'bg-crit text-white shadow-[0_0_30px_#FF2D55]'};
+        let currTTS=null;
+
+        function render(d) {
+            const rL=d.riskLevel||'MODERATE';
+            DOM.rb.className=`w-full flex items-center justify-between p-6 rounded-2xl font-black shadow-lg ${rCols[rL]||'bg-gray-500'}`;
+            DOM.rt.textContent=rL;
+            if(rL==='CRITICAL') document.body.classList.add('crit-border-flash');
+
+            // Maps Check
+            if(['HIGH','CRITICAL'].includes(rL) && st.mapsKey) {
+                DOM.mapC.classList.remove('hidden');
+                DOM.mapC.innerHTML=`<iframe width="100%" height="250" frameborder="0" src="https://www.google.com/maps/embed/v1/search?key=${st.mapsKey}&q=emergency+hospitals+near+me" allowfullscreen></iframe>`;
+            } else DOM.mapC.classList.add('hidden');
+
+            // Interactive Steps w/ SVG Check
+            DOM.rstp.innerHTML=''; (d.immediateSteps||[]).forEach((s,i)=>{
+                const b=document.createElement('div'); b.className='flex gap-4 items-start bg-cardb/50 p-4 rounded-xl border border-gray-700 cursor-pointer select-none transition hover:bg-cardb group';
+                b.innerHTML=`<div class="chkbox w-8 h-8 rounded-full border-2 border-gray-600 flex-shrink-0 flex items-center justify-center bg-gray-900 group-hover:border-safe transition-colors"><svg class="w-5 h-5 text-safe opacity-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path class="chk-pth" stroke-dasharray="48" stroke-dashoffset="48" stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg></div>
+                <div class="text-white text-base leading-snug pt-1">${i+1}. ${s}</div>`;
+                b.onclick=()=> {
+                    if(b.dataset.c==='1')return; b.dataset.c='1'; playTick();
+                    b.classList.replace('bg-cardb/50','bg-safe/10'); b.classList.replace('border-gray-700','border-safe/40');
+                    b.querySelector('.chkbox').classList.replace('border-gray-600','border-safe'); b.querySelector('svg').classList.remove('opacity-0');
+                    b.querySelector('.chk-pth').classList.add('checkmark-anim');
+                };
+                DOM.rstp.appendChild(b);
+            });
+
+            // Meds Warning
+            DOM.rmed.innerHTML=''; if(d.identifiedMedications&&d.identifiedMedications.length>0) {
+                d.identifiedMedications.forEach(m=>{
+                    const cBad=m.concern&&m.concern!=='none';
+                    const md=document.createElement('div'); md.className=`p-3 rounded-lg border ${cBad?'border-crit/50 bg-crit/10 shadow-[0_0_15px_rgba(255,45,85,0.2)]':'border-gray-700 bg-cardb'}`;
+                    md.innerHTML=`<div class="font-bold flex justify-between items-center text-sm"><span class="flex items-center gap-2">💊 ${m.name} ${cBad?'<span class="w-2 h-2 rounded-full bg-crit animate-ping"></span>':''}</span><span class="text-gray-400 font-mono text-xs">${m.dosage||'Unk'}</span></div>${cBad?`<div class="text-crit text-xs mt-2 font-bold flex gap-1">⚠️ ${m.concern}</div>`:''}`;
+                    DOM.rmed.appendChild(md);
+                });
+            } else DOM.rmed.innerHTML='<p class="text-sm text-gray-500">None identified.</p>';
+
+            DOM.rnd.innerHTML=''; (d.doNotDo||[]).forEach(x=>{const l=document.createElement('li'); l.textContent=x; DOM.rnd.appendChild(l);});
+            DOM.rclm.textContent=d.calmMessage||"";
+
+            // SVG Arc Confidence (HIGH=95%, MED=60%, LOW=30%)
+            const conf=d.inputQuality?.overallConfidence||'MEDIUM'; let pct=60; let col='safe';
+            if(conf==='HIGH'){pct=95; col='safe';} else if(conf==='LOW'){pct=30; col='crit';} else{pct=60; col='warn';}
+            DOM.rconfP.textContent=pct+'%'; DOM.rconfA.className.baseVal=`stroke-${col} conf-circle`;
+            setTimeout(()=>DOM.rconfA.style.strokeDashoffset=283 - (283*(pct/100)), 100); DOM.rconfL.className=`text-${col} text-[10px] font-bold tracking-wide uppercase`; DOM.rconfL.textContent=conf;
+
+            // TTS
+            if(currTTS){currTTS.pause(); currTTS=null;} DOM.ttsBtn.onclick=null;
+            if(d.calmMessage) {
+                fetch('/api/tts', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:d.calmMessage})})
+                .then(r=>r.json()).then(jd=>{
+                    if(jd.audioContent){
+                        currTTS=new Audio('data:audio/mp3;base64,'+jd.audioContent);
+                        DOM.ttsBtn.onclick=()=>{if(currTTS.paused){currTTS.play(); document.getElementById('tts-lbl').textContent="Pause";}else{currTTS.pause(); document.getElementById('tts-lbl').textContent="Play Calm Voice";}}
+                        currTTS.onended=()=>document.getElementById('tts-lbl').textContent="Play Calm Voice";
+                    }
+                }).catch(()=>{});
+            }
+
+            DOM.cards.forEach(c=>c.classList.add('hidden')); DOM.btn.classList.add('hidden'); document.querySelector('.lg\\:hidden').classList.add('hidden'); DOM.qt.classList.add('hidden');
+            DOM.res.classList.remove('hidden'); DOM.res.scrollIntoView({behavior:'smooth'});
+        }
+
+        // History
+        function histPush(d) {
+            let h=JSON.parse(localStorage.getItem('lbh')||'[]');
+            h.unshift({ time:Date.now(), rs:d.riskLevel, txt:(DOM.tIn.value).substring(0,25), d});
+            if(h.length>20) h.pop(); localStorage.setItem('lbh',JSON.stringify(h)); rdrHist();
+        }
+        function rdrHist() {
+            let h=JSON.parse(localStorage.getItem('lbh')||'[]'); const hl=document.getElementById('h-list'); hl.innerHTML='';
+            h.forEach(x=>{
+                let dt=new Date(x.time); const el=document.createElement('div'); el.className='p-4 bg-cardb rounded-xl border border-gray-700 cursor-pointer active:scale-95 transition'; el.innerHTML=`<div class="flex justify-between items-center mb-1"><span class="${rCols[x.rs]||'bg-gray-500'} px-2 py-0.5 rounded text-xs font-bold text-white shadow-sm">${x.rs}</span><span class="text-xs text-gray-400">${dt.getHours()}:${dt.getMinutes()}</span></div><p class="text-sm text-gray-200">${x.txt||'Media Submission'}</p>`;
+                el.onclick=()=>{ DOM.hpnl.classList.remove('open'); render(x.d); }; hl.appendChild(el);
+            });
+        }
+        rdrHist();
+    </script>
+</body>
+</html>
